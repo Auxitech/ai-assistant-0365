@@ -18,18 +18,26 @@ public class PollingWorker(IServiceScopeFactory scopes, ILogger<PollingWorker> l
                 var settings = await db.GetSettingsAsync(stoppingToken);
                 interval = Math.Max(15, settings.PollIntervalSeconds);
 
-                if (settings.Enabled && await auth.GetAccountAsync() != null)
+                if (!settings.Enabled)
+                    log.LogDebug("Background processing disabled; skipping run");
+                else if (await auth.GetAccountAsync() == null)
+                    log.LogWarning("Background processing enabled but no Microsoft 365 account signed in; skipping run");
+                else
                 {
                     var result = await scope.ServiceProvider.GetRequiredService<ProcessingService>().RunOnceAsync(stoppingToken);
                     if (result.Processed > 0) log.LogInformation("Processed {Count} new message(s)", result.Processed);
+                    if (result.Error != null) log.LogWarning("Background run did not complete: {Error}", result.Error);
                 }
             }
-            catch (OperationCanceledException) { break; }
+            // Only a shutdown ends the loop. An HttpClient timeout also throws OperationCanceledException
+            // (TaskCanceledException); treating that as shutdown used to kill the worker silently.
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
             catch (Exception ex)
             {
                 log.LogError(ex, "Polling loop error");
             }
-            await Task.Delay(TimeSpan.FromSeconds(interval), stoppingToken);
+            try { await Task.Delay(TimeSpan.FromSeconds(interval), stoppingToken); }
+            catch (OperationCanceledException) { break; }
         }
     }
 }
