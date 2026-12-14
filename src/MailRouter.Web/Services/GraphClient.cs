@@ -41,28 +41,39 @@ public class GraphClient(HttpClient http, GraphAuthService auth, ILogger<GraphCl
         {
             var j = await GetAsync(url, ct, preferText: true);
             foreach (var m in j["value"]!.AsArray())
-            {
-                var headers = m!["internetMessageHeaders"]?.AsArray()
-                    .Select(h => (Name: h!["name"]!.GetValue<string>(), Value: h["value"]!.GetValue<string>()))
-                    .ToList() ?? [];
-                bool auto = headers.Any(h =>
-                    (h.Name.Equals("Auto-Submitted", StringComparison.OrdinalIgnoreCase) && !h.Value.Equals("no", StringComparison.OrdinalIgnoreCase)) ||
-                    h.Name.Equals("X-Auto-Response-Suppress", StringComparison.OrdinalIgnoreCase) && h.Value.Contains("All", StringComparison.OrdinalIgnoreCase) ||
-                    (h.Name.Equals("Precedence", StringComparison.OrdinalIgnoreCase) && h.Value is "bulk" or "junk" or "list" or "auto_reply"));
-
-                result.Add(new MailMessage(
-                    m["id"]!.GetValue<string>(),
-                    m["conversationId"]?.GetValue<string>(),
-                    m["subject"]?.GetValue<string>() ?? "",
-                    m["from"]?["emailAddress"]?["name"]?.GetValue<string>() ?? "",
-                    (m["from"]?["emailAddress"]?["address"]?.GetValue<string>() ?? "").ToLowerInvariant(),
-                    m["body"]?["content"]?.GetValue<string>() ?? "",
-                    m["receivedDateTime"]!.GetValue<DateTimeOffset>(),
-                    auto));
-            }
+                result.Add(ParseMail(m!));
             url = j["@odata.nextLink"]?.GetValue<string>();
         }
         return result;
+    }
+
+    /// <summary>One email by id, wherever it is in the mailbox.</summary>
+    public async Task<MailMessage> GetMailAsync(string messageId, CancellationToken ct)
+    {
+        var j = await GetAsync($"{Base}/me/messages/{Uri.EscapeDataString(messageId)}" +
+            "?$select=id,conversationId,subject,from,body,receivedDateTime,internetMessageHeaders", ct, preferText: true);
+        return ParseMail(j);
+    }
+
+    private static MailMessage ParseMail(JsonNode m)
+    {
+        var headers = m["internetMessageHeaders"]?.AsArray()
+            .Select(h => (Name: h!["name"]!.GetValue<string>(), Value: h["value"]!.GetValue<string>()))
+            .ToList() ?? [];
+        bool auto = headers.Any(h =>
+            (h.Name.Equals("Auto-Submitted", StringComparison.OrdinalIgnoreCase) && !h.Value.Equals("no", StringComparison.OrdinalIgnoreCase)) ||
+            h.Name.Equals("X-Auto-Response-Suppress", StringComparison.OrdinalIgnoreCase) && h.Value.Contains("All", StringComparison.OrdinalIgnoreCase) ||
+            (h.Name.Equals("Precedence", StringComparison.OrdinalIgnoreCase) && h.Value is "bulk" or "junk" or "list" or "auto_reply"));
+
+        return new MailMessage(
+            m["id"]!.GetValue<string>(),
+            m["conversationId"]?.GetValue<string>(),
+            m["subject"]?.GetValue<string>() ?? "",
+            m["from"]?["emailAddress"]?["name"]?.GetValue<string>() ?? "",
+            (m["from"]?["emailAddress"]?["address"]?.GetValue<string>() ?? "").ToLowerInvariant(),
+            m["body"]?["content"]?.GetValue<string>() ?? "",
+            m["receivedDateTime"]!.GetValue<DateTimeOffset>(),
+            auto);
     }
 
     public Task ReplyToMailAsync(string messageId, string htmlComment, CancellationToken ct) =>
@@ -201,6 +212,19 @@ public class GraphClient(HttpClient http, GraphAuthService auth, ILogger<GraphCl
                 created));
         }
         return list.OrderBy(m => m.Created).ToList();
+    }
+
+    /// <summary>One chat message by id.</summary>
+    public async Task<ChatMessage> GetChatMessageAsync(string chatId, string messageId, CancellationToken ct)
+    {
+        var m = await GetAsync($"{Base}/me/chats/{chatId}/messages/{messageId}", ct);
+        var user = m["from"]?["user"];
+        return new ChatMessage(
+            m["id"]!.GetValue<string>(), chatId,
+            user?["id"]?.GetValue<string>() ?? "",
+            user?["displayName"]?.GetValue<string>() ?? "",
+            Html.ToText(m["body"]?["content"]?.GetValue<string>() ?? ""),
+            m["createdDateTime"]!.GetValue<DateTimeOffset>());
     }
 
     public Task SendChatMessageAsync(string chatId, string html, CancellationToken ct) =>

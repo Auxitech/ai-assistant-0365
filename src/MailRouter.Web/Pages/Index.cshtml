@@ -76,7 +76,18 @@
                 @if (m.Note != null) { <div class="text-muted">@m.Note</div> }
                 @if (m.Error != null) { <div class="text-danger">@m.Error</div> }
             </td>
-            <td><partial name="_StatusBadge" model="m.Status" /></td>
+            <td class="text-nowrap">
+                <partial name="_StatusBadge" model="m.Status" />
+                @if (m.Status == ProcessingStatus.DryRun && m.Source != MessageSource.Call)
+                {
+                    <form method="post" asp-page-handler="Reprocess" asp-route-id="@m.Id"
+                          asp-route-Status="@Model.Status" asp-route-Source="@Model.Source" asp-route-Q="@Model.Q" asp-route-PageNo="@Model.PageNo"
+                          class="d-inline ms-1" onclick="event.stopPropagation()"
+                          onsubmit="return confirm(@(s.DryRun ? "'Dry-run is still ON: this only re-runs the simulation. Continue?'" : "'Process this message again with the current rules? Replies and forwards will really be sent.'"))">
+                        <button class="btn btn-sm btn-outline-primary py-0" title="Process again with the current settings and rules">↻ Re-process</button>
+                    </form>
+                }
+            </td>
         </tr>
     }
     @if (Model.Items.Count == 0)

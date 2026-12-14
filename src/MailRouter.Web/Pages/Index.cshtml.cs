@@ -57,4 +57,18 @@ public class IndexModel(AppDbContext db, GraphAuthService auth, AiService ai, Pr
             : $"Run finished: {r.Fetched} message(s) fetched, {r.Processed} new entr{(r.Processed == 1 ? "y" : "ies")} logged.";
         return RedirectToPage();
     }
+
+    public async Task<IActionResult> OnPostReprocessAsync(int id, CancellationToken ct)
+    {
+        var settings = await db.GetSettingsAsync(ct);
+        string? error;
+        try { (_, error) = await processor.ReprocessAsync(id, ct); }
+        catch (Exception ex) when (!ct.IsCancellationRequested) { error = ex.Message; }
+        TempData["Flash"] = error != null
+            ? $"Could not re-process: {error}"
+            : settings.DryRun
+                ? "Re-processed, but Dry-run is still ON in Settings, so nothing was sent."
+                : "Re-processed with the current rules. See the new entry for what was sent.";
+        return RedirectToPage(new { Status, Source, Q, PageNo });
+    }
 }
